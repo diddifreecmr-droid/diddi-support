@@ -30,6 +30,7 @@ from diddi_support.core.auth import (
 )
 from diddi_support.core.config import settings
 from diddi_support.core.database import get_session_optional
+from diddi_support.core.observability.context import get_request_id
 from diddi_support.domain.actions import ActionStatus, ActionType, SupportAction
 from diddi_support.domain.cases import (
     CasePriority,
@@ -345,7 +346,7 @@ async def create_case(
                 origin_report_id=payload.origin_report_id,
                 priority=payload.priority,
                 idempotency_key=idempotency_key,
-                request_id=request.headers.get("X-Request-ID"),
+                request_id=get_request_id(),
             )
         else:
             case, created = await PersistentSupportCaseService(session).open_case(
@@ -358,7 +359,7 @@ async def create_case(
                 origin_report_id=payload.origin_report_id,
                 priority=payload.priority,
                 idempotency_key=idempotency_key,
-                request_id=request.headers.get("X-Request-ID"),
+                request_id=get_request_id(),
             )
     except DomainConflictError as exc:
         raise HTTPException(status_code=409, detail={"code": str(exc)}) from exc
@@ -399,14 +400,14 @@ async def get_business_context(
             origin_service=origin_service,
             resource_type=resource_type,
             resource_id=resource_id,
-            request_id=request.headers.get("X-Request-ID"),
+            request_id=get_request_id(),
         )
         await _record_context_access(
             session=session,
             resource_type=resource_type,
             resource_id=resource_id,
             actor_id=principal.subject,
-            request_id=request.headers.get("X-Request-ID"),
+            request_id=get_request_id(),
             fetched_at=context.fetched_at,
         )
         return context
@@ -487,7 +488,7 @@ async def create_user_message(
                 request_payload=request_payload,
                 idempotency_key=idempotency_key,
                 actor_id=principal.subject,
-                request_id=request.headers.get("X-Request-ID"),
+                request_id=get_request_id(),
             )
     except DomainConflictError as exc:
         raise HTTPException(status_code=409, detail={"code": str(exc)}) from exc
@@ -543,7 +544,7 @@ async def create_sos_alert(
     else:
         alert = await PersistentSosService(session).create(
             alert,
-            request_id=request.headers.get("X-Request-ID"),
+            request_id=get_request_id(),
         )
     return _to_sos_response(alert)
 
@@ -584,7 +585,7 @@ async def record_action_result(
     if session is not None:
         action = await PersistentActionService(session).save(
             action,
-            request_id=request.headers.get("X-Request-ID"),
+            request_id=get_request_id(),
         )
     return _to_action_response(action)
 
@@ -644,14 +645,14 @@ async def assign_backoffice_case(
             case_id,
             payload.agent_id,
             actor_id=principal.subject,
-            request_id=request.headers.get("X-Request-ID"),
+            request_id=get_request_id(),
         )
     else:
         case = await PersistentSupportCaseService(session).assign_case(
             case_id,
             payload.agent_id,
             actor_id=principal.subject,
-            request_id=request.headers.get("X-Request-ID"),
+            request_id=get_request_id(),
         )
     if case is None:
         raise HTTPException(status_code=404, detail={"code": "CASE_NOT_FOUND"})
@@ -674,14 +675,14 @@ async def transition_backoffice_case(
                 case_id,
                 payload.status,
                 actor_id=principal.subject,
-                request_id=request.headers.get("X-Request-ID"),
+                request_id=get_request_id(),
             )
         else:
             case = await PersistentSupportCaseService(session).transition_case(
                 case_id,
                 payload.status,
                 actor_id=principal.subject,
-                request_id=request.headers.get("X-Request-ID"),
+                request_id=get_request_id(),
             )
     except InvalidCaseTransition as exc:
         raise HTTPException(
@@ -745,7 +746,7 @@ async def request_backoffice_action(
             action.mark_pending()
             action = await persistent.add(
                 action,
-                request_id=request.headers.get("X-Request-ID"),
+                request_id=get_request_id(),
             )
     return _to_action_response(action)
 
@@ -880,7 +881,7 @@ async def add_backoffice_message(
         message = await PersistentSupportConversationService(session).add_message(
             message,
             actor_id=principal.subject,
-            request_id=request.headers.get("X-Request-ID"),
+            request_id=get_request_id(),
         )
     return _to_message_response(message)
 
@@ -1010,7 +1011,7 @@ async def add_backoffice_attachment(
         attachment = await PersistentSupportConversationService(session).add_attachment(
             attachment,
             actor_id=principal.subject,
-            request_id=request.headers.get("X-Request-ID"),
+            request_id=get_request_id(),
         )
     return _to_attachment_response(attachment)
 
@@ -1062,7 +1063,7 @@ async def get_attachment_temporary_access(
         return await diddifiles_client.temporary_access(
             file_id=attachment.file_id,
             purpose=attachment.purpose,
-            request_id=request.headers.get("X-Request-ID"),
+            request_id=get_request_id(),
         )
     except DiddiFilesError as exc:
         status_code = 404 if str(exc) == "FILE_NOT_FOUND" else 503
@@ -1105,7 +1106,7 @@ async def _save_sos(alert, session, action: str, actor_id: str, request: Request
         alert,
         action=action,
         actor_id=actor_id,
-        request_id=request.headers.get("X-Request-ID"),
+        request_id=get_request_id(),
     )
 
 
@@ -1205,7 +1206,7 @@ async def _read_case_context(
             origin_service=case.origin_service,
             resource_type=case.resource_type,
             resource_id=case.resource_id,
-            request_id=request.headers.get("X-Request-ID"),
+            request_id=get_request_id(),
         )
     except (ContextNotConfiguredError, ContextNotFoundError) as exc:
         raise HTTPException(status_code=404, detail={"code": str(exc)}) from exc
@@ -1217,7 +1218,7 @@ async def _read_case_context(
         resource_type=case.resource_type,
         resource_id=case.resource_id,
         actor_id=actor_id,
-        request_id=request.headers.get("X-Request-ID"),
+        request_id=get_request_id(),
         fetched_at=context.fetched_at,
     )
 

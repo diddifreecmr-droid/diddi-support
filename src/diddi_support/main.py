@@ -1,14 +1,14 @@
 from pathlib import Path
-from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
-from starlette.requests import Request
-from starlette.responses import Response
 
 from diddi_support.core.auth import ServiceAuthenticationError
 from diddi_support.core.config import settings
 from diddi_support.core.manifest import load_manifest
+from diddi_support.core.observability.logging import configure_logging
+from diddi_support.core.observability.request_logging import RequestLoggingMiddleware
+from diddi_support.core.observability.tracing import configure_tracing
 from diddi_support.presentation.internal_router import (
     backoffice_router,
 )
@@ -22,17 +22,12 @@ app.include_router(internal_router)
 app.include_router(backoffice_router)
 
 
-@app.middleware("http")
-async def request_id_middleware(request: Request, call_next) -> Response:
-    request_id = request.headers.get("X-Request-ID") or str(uuid4())
-    request.scope["headers"] = [
-        (name, value)
-        for name, value in request.scope["headers"]
-        if name.lower() != b"x-request-id"
-    ] + [(b"x-request-id", request_id.encode("latin-1"))]
-    response = await call_next(request)
-    response.headers["X-Request-ID"] = request_id
-    return response
+configure_logging()
+configure_tracing()
+
+# Outermost layer, so X-Request-ID is also set on the 500 that Starlette builds for a crash.
+_build_middleware_stack = app.build_middleware_stack
+app.build_middleware_stack = lambda: RequestLoggingMiddleware(_build_middleware_stack())
 
 
 @app.exception_handler(ServiceAuthenticationError)

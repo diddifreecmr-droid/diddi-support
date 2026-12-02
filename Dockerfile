@@ -16,4 +16,4 @@ RUN pip install --no-cache-dir .
 
 EXPOSE 8050
 
-CMD ["uvicorn", "diddi_support.main:app", "--host", "0.0.0.0", "--port", "8050"]
+CMD ["uvicorn", "diddi_support.main:app", "--host", "0.0.0.0", "--port", "8050", "--no-access-log"]

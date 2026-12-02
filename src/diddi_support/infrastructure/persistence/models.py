@@ -4,10 +4,13 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import DateTime, Integer, String, UniqueConstraint
+from sqlalchemy import DateTime, Integer, String, UniqueConstraint, event
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from diddi_support.core.observability.async_context import CONTEXT_KEY, capture_context
+from diddi_support.core.observability.context import get_request_id
 
 
 class Base(DeclarativeBase):
@@ -148,3 +151,16 @@ class SupportActionModel(Base):
     result_code: Mapped[str | None] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+@event.listens_for(SupportOutboxEventModel, "before_insert")
+def _capture_correlation(_mapper, _connection, row: SupportOutboxEventModel) -> None:
+    """P5: capture request_id + traceparent when the row is created, not when it is published.
+
+    The flush runs inside the request, so the ContextVar and the active span are still bound.
+    """
+    carrier = capture_context()
+    if carrier:
+        row.payload = {**row.payload, CONTEXT_KEY: carrier}
+    if row.correlation_id is None:
+        row.correlation_id = get_request_id()

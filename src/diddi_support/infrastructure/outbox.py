@@ -14,6 +14,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from diddi_support.core.config import settings
+from diddi_support.core.observability.async_context import CONTEXT_KEY, processing_context
 from diddi_support.domain.events import SupportEventType, versioned_event_type
 from diddi_support.infrastructure.persistence.models import SupportOutboxEventModel
 
@@ -33,6 +34,9 @@ class OutboxRecord:
     payload: dict[str, Any]
     occurred_at: datetime
     attempts: int
+    correlation_id: str | None = None
+    # request_id + traceparent captured when the event was created (P5, see outbox_context.py).
+    carrier: dict[str, Any] | None = None
 
 
 class StreamPublisher(Protocol):
@@ -60,7 +64,7 @@ def _safe_payload(event: OutboxRecord) -> dict[str, Any]:
 
 def event_envelope(event: OutboxRecord) -> dict[str, Any]:
     event_type = versioned_event_type(event.event_type)
-    return {
+    envelope: dict[str, Any] = {
         "event_id": str(event.id),
         "event_type": event_type,
         "aggregate_id": str(event.aggregate_id),
@@ -68,6 +72,15 @@ def event_envelope(event: OutboxRecord) -> dict[str, Any]:
         "occurred_at": event.occurred_at.astimezone(UTC).isoformat(),
         "payload": _safe_payload(event),
     }
+    carrier = event.carrier or {}
+    request_id = event.correlation_id or carrier.get("request_id")
+    if request_id:
+        envelope["request_id"] = request_id
+    if carrier.get("traceparent"):
+        envelope["traceparent"] = carrier["traceparent"]
+    if carrier.get("tracestate"):
+        envelope["tracestate"] = carrier["tracestate"]
+    return envelope
 
 
 class RedisStreamPublisher:
@@ -157,24 +170,27 @@ class OutboxDispatcher:
     async def run_once(self) -> int:
         records = await self._claim_batch()
         for record in records:
-            if (
-                versioned_event_type(record.event_type)
-                == SupportEventType.CASE_MESSAGE_CREATED.value
-                and record.payload.get("visibility") != "user_visible"
-            ):
-                await self._mark_failed(
-                    record,
-                    OutboxPermanentError("internal_note_must_not_be_published"),
-                )
-                continue
-            try:
-                await self.publisher.publish(record)
-            except Exception as exc:  # noqa: BLE001 - retry policy owns all transport failures
-                await self._mark_failed(record, exc)
-                continue
-            await self._mark_published(record)
+            with processing_context(record.carrier, attempt=record.attempts):
+                await self._handle(record)
         await self._refresh_metrics()
         return len(records)
+
+    async def _handle(self, record: OutboxRecord) -> None:
+        if (
+            versioned_event_type(record.event_type) == SupportEventType.CASE_MESSAGE_CREATED.value
+            and record.payload.get("visibility") != "user_visible"
+        ):
+            await self._mark_failed(
+                record,
+                OutboxPermanentError("internal_note_must_not_be_published"),
+            )
+            return
+        try:
+            await self.publisher.publish(record)
+        except Exception as exc:  # noqa: BLE001 - retry policy owns all transport failures
+            await self._mark_failed(record, exc)
+            return
+        await self._mark_published(record)
 
     async def _claim_batch(self) -> list[OutboxRecord]:
         now = datetime.now(UTC)
@@ -214,6 +230,8 @@ class OutboxDispatcher:
                         payload=dict(row.payload),
                         occurred_at=row.created_at,
                         attempts=row.attempts,
+                        correlation_id=row.correlation_id,
+                        carrier=dict(row.payload.get(CONTEXT_KEY) or {}),
                     )
                 )
             await session.commit()
