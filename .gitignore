@@ -8,3 +8,5 @@ graphify-out/
 *.egg-info/
 dist/
 build/
+# written by uv when agents run tests; not used by this repo
+uv.lock
