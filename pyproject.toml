@@ -44,4 +44,39 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+extend-select = ["TID251", "C901", "E722", "T20", "ERA001", "F401"]
 ignore = ["B008"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"sqlalchemy".msg = "Standard section 9: only infrastructure/presentation/core/ops/main may import this."
+"redis".msg = "Standard section 9: only infrastructure/presentation/core/ops/main may import this."
+"httpx".msg = "Standard section 9: only infrastructure/presentation/core/ops/main may import this."
+"requests".msg = "Standard section 9: only infrastructure/presentation/core/ops/main may import this."
+"fastapi".msg = "Standard section 9: only infrastructure/presentation/core/ops/main may import this."
+
+[tool.ruff.lint.per-file-ignores]
+# Where the banned imports belong (standard section 9).
+"src/diddi_support/infrastructure/**" = ["TID251"]
+"src/diddi_support/presentation/**" = ["TID251"]
+"src/diddi_support/core/**" = ["TID251"]
+"src/diddi_support/ops/**" = ["TID251"]
+"src/diddi_support/main.py" = ["TID251"]
+# Always allowed (human decision, ticket 156).
+"tests/**" = ["TID251"]
+"migrations/**" = ["TID251"]
+"scripts/**" = ["TID251", "T20"]
+# baseline (standard section 9) - remove the line when fixed
+"src/diddi_support/application/actions.py" = ["TID251"]
+# baseline (standard section 9) - remove the line when fixed
+"src/diddi_support/application/cases.py" = ["TID251"]
+# baseline (standard section 9) - remove the line when fixed
+"src/diddi_support/application/messages.py" = ["TID251"]
+# baseline (standard section 9) - remove the line when fixed
+"src/diddi_support/application/sos.py" = ["TID251"]
+# baseline (standard section 9) - remove the line when fixed
+"src/diddi_support/ops/migrate.py" = ["T20"]
+# baseline (standard section 9) - remove the line when fixed (old, not a section 9 rule)
+"tests/test_context.py" = ["E501"]

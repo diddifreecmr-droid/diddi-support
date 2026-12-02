@@ -1,0 +1,8 @@
+# Architecture baseline (standard section 9). One line per violation: "<rule> <file>".
+# Remove a line when the violation is fixed; the test fails if a listed line is no longer a violation.
+application-imports-infrastructure src/diddi_support/application/actions.py
+application-imports-infrastructure src/diddi_support/application/cases.py
+application-imports-infrastructure src/diddi_support/application/messages.py
+application-imports-infrastructure src/diddi_support/application/sos.py
+file-over-800-lines src/diddi_support/infrastructure/persistence/repository.py
+file-over-800-lines src/diddi_support/presentation/internal_router.py
