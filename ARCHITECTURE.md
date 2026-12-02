@@ -118,7 +118,7 @@ An agent must NOT edit these without `critical_approved: yes` in the ticket (see
 - **Handoff is in-memory only.** `update_backoffice_handoff` looks the case up in the in-memory repository and takes no DB session. With a real database it returns 404 `CASE_NOT_FOUND` for persisted cases, and the mode is lost on restart.
 - **Silent in-memory fallback.** If `DATABASE_URL` is empty the API still accepts writes and loses them on restart. `REQUIRE_DEPENDENCIES=true` only makes `/health/ready` return 503.
 - **`/health/ready` does not connect to anything.** It only checks that `DATABASE_URL` and `REDIS_URL` are set.
-- **No request-ID middleware.** `X-Request-ID` is read and forwarded but never added to responses (also flagged in `ECOSYSTEM_MAP.md`). No OTLP export and no `/metrics` on the API.
+- **No `/metrics` on the API.** (Request correlation and OTLP tracing are in place since ticket 181, see section 9b.)
 - **JWKS fetched per request.** Both verifiers create a new `PyJWKClient` on every call, so there is no key cache.
 - **Import-time state.** `settings`, the manifest, context providers and the DiddiFiles client are built once at import. Changing env vars needs a restart; client defaults are frozen at import.
 - **Event names in the manifest that the code does not emit as written.** The repository emits `support.sos.started`, `support.sos.completed`, `support.sos.notification.retry`, `support.action.updated`, `support.case.attachment.referenced` (a `.v1` suffix is added on publish). The manifest lists `support.sos.escalated.v1` and `support.action.failed.v1`, which no code path produces.
@@ -128,6 +128,18 @@ An agent must NOT edit these without `critical_approved: yes` in the ticket (see
 - **General cases have no context.** A case without `origin_service` returns 404 `CONTEXT_PROVIDER_NOT_CONFIGURED` on the context routes.
 - **Old header comment.** `migrations/0001_support_foundation.sql` says "apply once PostgreSQL wiring lands"; the runner now applies it.
 - `README.md` lists only the three initial endpoints; the real list is in `docs/api/openapi.json` and the manifest.
+
+## 9b. Request correlation (standard section 10, ticket 181)
+All in `src/diddi_support/core/observability/`. Domain and application never read headers, ContextVars or OpenTelemetry.
+| Piece | Where |
+|---|---|
+| P1 incoming (regex `[A-Za-z0-9._-]{1,128}`, alias only when absent, W3C `traceparent`, `X-Request-ID` on every response incl. crash 500, access line) | `request_logging.py`; wrapped around the app in `main.py` (outermost layer) |
+| P2 store (one ContextVar, reset in `finally`) | `context.py`. Routers call `get_request_id()`; nothing re-reads the header |
+| P3 logs (root JSON formatter, ids on every line, uvicorn access log off: `--no-access-log` in `Dockerfile`) | `logging.py`, `configure_logging()` in `main.py` and `ops/outbox_worker.py` |
+| P4 outgoing (`X-Request-ID` on every httpx call, tracing on or off; allow-list hook `_propagate_to`) | `tracing.py` `install_request_id_propagation()` |
+| P5 async (ids captured when the outbox row is inserted, put in the Redis envelope, restored around each publish; one execution id per worker run) | `async_context.py`; capture = `before_insert` listener at the end of `infrastructure/persistence/models.py`; envelope in `infrastructure/outbox.py`; row key `_ctx` in `payload` (never published) |
+| P6 tracing (OTLP HTTP/protobuf, `OTEL_EXPORTER_OTLP_[TRACES_]ENDPOINT`, empty = off, ParentBased 10 % when `ENVIRONMENT=production`, spans keep only a short attribute list) | `tracing.py` `configure_tracing()` |
+Tests: `tests/test_observability_v1.py`.
 
 ## 10. Graph
 `graphify-out/GRAPH_REPORT.md` = overview. Ask the graph instead of re-reading files:
