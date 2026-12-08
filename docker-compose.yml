@@ -2,6 +2,8 @@ services:
   support-migrate:
     build: .
     command: ["python", "-m", "diddi_support.ops.migrate"]
+    networks:
+      default:
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://diddi_support:diddi_support@postgres:5432/diddi_support}
       MIGRATIONS_PATH: ${MIGRATIONS_PATH:-/app/migrations}
@@ -16,8 +18,14 @@ services:
 
   support:
     build: .
-    ports:
-      - "8050:8050"
+    # ports:
+    #   - "8050:8050"
+    networks:
+      default:
+      nginx-proxy-manager_default:
+        aliases: 
+          - diddisupport-api
+      diddi-support-events:
     healthcheck:
       test:
         ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8050/health/live', timeout=3)"]
@@ -83,8 +91,10 @@ services:
   support-outbox-worker:
     build: .
     command: ["python", "-m", "diddi_support.ops.outbox_worker"]
-    ports:
-      - "9105:9105"
+    # ports:
+    #   - "9105:9105"
+    networks:
+      default: 
     healthcheck:
       test:
         ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9105/metrics', timeout=3)"]
@@ -125,6 +135,8 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    networks:
+      default:
     volumes:
       - support_postgres_data:/var/lib/postgresql/data
 
@@ -136,8 +148,19 @@ services:
       timeout: 5s
       retries: 5
       start_period: 5s
-    ports:
-      - "${DIDDISUPPORT_REDIS_HOST_PORT:-16382}:6379"
-
+    # ports:
+    #   - "${DIDDISUPPORT_REDIS_HOST_PORT:-16382}:6379"
+    networks:
+      default:
+      diddi-support-events:
+        aliases: 
+          - diddisupport-redis
 volumes:
   support_postgres_data:
+
+networks:
+  default:
+  nginx-proxy-manager_default:
+    external: true
+  diddi-support-events:
+    external: true
