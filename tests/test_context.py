@@ -40,6 +40,58 @@ def test_diddishop_connector_is_built_from_service_settings(monkeypatch: pytest.
     assert providers["diddishop"].path_template == "/internal/v1/support/orders/{resource_id}/context"
 
 
+def test_diddifood_connector_is_built_from_service_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "diddisupport_diddifood_base_url", "http://diddifood")
+    monkeypatch.setattr(settings, "diddifreeid_service_token_url", "http://identity/token")
+    monkeypatch.setattr(settings, "diddisupport_diddifood_service_client_id", "support-food")
+    monkeypatch.setattr(settings, "diddisupport_diddifood_service_client_secret", "secret")
+
+    providers = providers_from_settings()
+
+    assert providers["diddifood"].base_url == "http://diddifood"
+    assert providers["diddifood"].scope == "diddifood:support-context:read"
+    assert providers["diddifood"].audience == "diddifood"
+
+
+def test_diddifood_connector_absent_without_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "diddisupport_diddifood_base_url", "http://diddifood")
+    monkeypatch.setattr(settings, "diddisupport_diddifood_service_client_id", "")
+
+    assert "diddifood" not in providers_from_settings()
+
+
+@pytest.mark.asyncio
+async def test_diddifood_context_provider_uses_order_endpoint_and_headers() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == f"/internal/v1/support/order/{RIDE_ID}/context"
+        assert request.headers["X-Client-ID"] == "support-food"
+        assert request.headers["X-Support-Context-Scope"] == "diddifood:support-context:read"
+        return httpx.Response(
+            200,
+            json={
+                "protocol": "diddi.context.v1",
+                "origin_service": "diddifood",
+                "resource_type": "order",
+                "resource_id": str(RIDE_ID),
+                "data": {"status": "paid"},
+                "redacted_fields": [],
+                "as_of": "2026-11-28T10:00:00Z",
+                "fetched_at": "2026-11-28T10:00:01Z",
+            },
+        )
+
+    provider = HttpContextProvider(
+        base_url="https://diddifood.example",
+        scope="diddifood:support-context:read",
+        client_id="support-food",
+        transport=httpx.MockTransport(handler),
+    )
+
+    context = await provider.fetch(resource_type="order", resource_id=RIDE_ID, request_id="req-food")
+
+    assert context.origin_service == "diddifood"
+
+
 @pytest.mark.asyncio
 async def test_diddishop_context_provider_uses_orders_endpoint() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
