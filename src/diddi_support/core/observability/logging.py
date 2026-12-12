@@ -22,7 +22,7 @@ from opentelemetry.sdk.resources import Resource
 
 from diddi_support.core.config import settings
 from diddi_support.core.observability.context import get_request_id
-from diddi_support.core.observability.tracing import current_trace_fields
+from diddi_support.core.observability.tracing import current_trace_fields, service_name
 
 SCHEMA_VERSION = "1.0.0"
 _MAX_LINE_BYTES = 64 * 1024
@@ -68,7 +68,7 @@ class JsonFormatter(logging.Formatter):
             ),
             "event": getattr(record, "event", None) or message,
             "message": message,
-            "resource": {"service.name": settings.app_name},
+            "resource": {"service.name": service_name()},
             "attributes": attributes,
         }
         request_id = get_request_id()
@@ -96,7 +96,7 @@ class JsonFormatter(logging.Formatter):
                     "level": "error",
                     "event": "log.serialization_failed",
                     "message": "log event dropped",
-                    "resource": {"service.name": settings.app_name},
+                    "resource": {"service.name": service_name()},
                     "attributes": {},
                 },
                 separators=(",", ":"),
@@ -191,7 +191,7 @@ def _configure_otlp_logs(root: logging.Logger) -> None:
         endpoint = otlp_logs_endpoint()
         if not endpoint:
             return
-        provider = LoggerProvider(resource=Resource.create({"service.name": settings.app_name}))
+        provider = LoggerProvider(resource=Resource.create({"service.name": service_name()}))
         provider.add_log_record_processor(
             BatchLogRecordProcessor(
                 OTLPLogExporter(endpoint=endpoint, timeout=5),
