@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     outbox_backoff_base_seconds: float = Field(default=1.0, gt=0, le=300)
     outbox_backoff_max_seconds: int = Field(default=300, ge=1, le=86_400)
     outbox_metrics_port: int = Field(default=9105, ge=1, le=65535)
+    # Bearer token for GET /metrics on the API. Empty = the route answers 404 (fail closed).
+    metrics_bearer_token: str = ""
     context_connectors_json: str = ""
     context_request_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
     context_auth_token: str = ""

@@ -4,10 +4,21 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sys
 from datetime import UTC, datetime
+from time import time_ns
 from typing import Any
+from urllib.parse import urlparse
+
+from opentelemetry import context as otel_context
+from opentelemetry._logs import SeverityNumber
+from opentelemetry._logs import get_logger as get_otel_logger
+from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from opentelemetry.sdk.resources import Resource
 
 from diddi_support.core.config import settings
 from diddi_support.core.observability.context import get_request_id
@@ -111,3 +122,99 @@ def configure_logging(level: str | None = None) -> None:
     for name in ("uvicorn", "uvicorn.error"):
         logging.getLogger(name).handlers.clear()
         logging.getLogger(name).propagate = True
+    _configure_otlp_logs(root)
+
+
+_OTLP_MARKER = "_diddi_otlp_log_handler"
+_log_provider: LoggerProvider | None = None
+_SEVERITY = {
+    logging.DEBUG: SeverityNumber.DEBUG,
+    logging.INFO: SeverityNumber.INFO,
+    logging.WARNING: SeverityNumber.WARN,
+    logging.ERROR: SeverityNumber.ERROR,
+    logging.CRITICAL: SeverityNumber.FATAL,
+}
+
+
+def otlp_logs_endpoint() -> str:
+    """Standard OTEL_* names. Empty = log export off. No credentials or query in the URL."""
+    specific = os.getenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "").strip()
+    generic = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
+    if not specific and not generic:
+        return ""
+    endpoint = specific or generic.rstrip("/") + "/v1/logs"
+    parsed = urlparse(endpoint)
+    if not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("OTLP endpoint must have a host and no credentials or query")
+    return endpoint
+
+
+class OtlpJsonLogHandler(logging.Handler):
+    """Export the already-redacted JSON event, never the raw LogRecord extras."""
+
+    def __init__(self, provider: LoggerProvider) -> None:
+        super().__init__()
+        self._provider = provider
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            payload = json.loads(self.format(record))
+            attributes: dict[str, Any] = {
+                "diddi.log.schema_version": payload["schema_version"],
+                "diddi.log.event": payload["event"],
+                **payload["attributes"],
+            }
+            for field in ("request_id", "trace_id", "span_id"):
+                if value := payload.get(field):
+                    attributes[field] = value
+            get_otel_logger(record.name, logger_provider=self._provider).emit(
+                timestamp=int(record.created * 1_000_000_000),
+                observed_timestamp=time_ns(),
+                context=otel_context.get_current() or None,
+                severity_number=_SEVERITY.get(record.levelno, SeverityNumber.INFO),
+                severity_text=record.levelname,
+                body=payload["message"],
+                attributes=attributes,
+                event_name=payload["event"],
+            )
+        except Exception:  # noqa: BLE001 - never log from here (recursion); export must not break traffic
+            return
+
+
+def _configure_otlp_logs(root: logging.Logger) -> None:
+    """OTLP HTTP/protobuf log export, off when the endpoint is empty. Headers come from
+    OTEL_EXPORTER_OTLP_HEADERS (read by the exporter itself). Idempotent."""
+    global _log_provider
+    if any(getattr(h, _OTLP_MARKER, False) for h in root.handlers):
+        return
+    try:
+        endpoint = otlp_logs_endpoint()
+        if not endpoint:
+            return
+        provider = LoggerProvider(resource=Resource.create({"service.name": settings.app_name}))
+        provider.add_log_record_processor(
+            BatchLogRecordProcessor(
+                OTLPLogExporter(endpoint=endpoint, timeout=5),
+                max_queue_size=2048,
+                schedule_delay_millis=5000,
+                export_timeout_millis=5000,
+            )
+        )
+        handler = OtlpJsonLogHandler(provider)
+        setattr(handler, _OTLP_MARKER, True)
+        handler.setFormatter(JsonFormatter())
+        root.addHandler(handler)
+        _log_provider = provider
+    except Exception:  # noqa: BLE001 - a bad telemetry config must not stop the service
+        logging.getLogger(__name__).warning("otlp logs export disabled: bad configuration")
+
+
+def shutdown_logging() -> None:
+    global _log_provider
+    provider, _log_provider = _log_provider, None
+    if provider is not None:
+        try:
+            provider.force_flush(timeout_millis=4500)
+            provider.shutdown()
+        except Exception:  # noqa: BLE001
+            return
