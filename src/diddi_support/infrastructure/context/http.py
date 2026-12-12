@@ -194,6 +194,20 @@ def providers_from_settings() -> dict[str, HttpContextProvider]:
             audience=settings.diddisupport_diddisend_service_audience,
         )
     if (
+        settings.diddisupport_diddifood_base_url
+        and settings.diddifreeid_service_token_url
+        and settings.diddisupport_diddifood_service_client_id
+        and settings.diddisupport_diddifood_service_client_secret
+    ):
+        providers["diddifood"] = HttpContextProvider(
+            base_url=settings.diddisupport_diddifood_base_url,
+            scope=settings.diddisupport_diddifood_service_scope,
+            token_url=settings.diddifreeid_service_token_url,
+            client_id=settings.diddisupport_diddifood_service_client_id,
+            client_secret=settings.diddisupport_diddifood_service_client_secret,
+            audience=settings.diddisupport_diddifood_service_audience,
+        )
+    if (
         settings.diddisupport_diddishop_base_url
         and settings.diddifreeid_service_token_url
         and settings.diddisupport_diddishop_service_client_id
