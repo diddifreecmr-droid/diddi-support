@@ -13,6 +13,7 @@ from diddi_support.core.observability.context import (
     new_request_id,
     reset_request_id,
 )
+from diddi_support.core.observability.metrics import observe_request
 from diddi_support.core.observability.tracing import extract
 
 logger = logging.getLogger("diddi_support.http")
@@ -60,6 +61,7 @@ class RequestLoggingMiddleware:
                 finally:
                     route = getattr(scope.get("route"), "path", "/_unmatched")
                     duration_ms = round((time.perf_counter() - started) * 1000, 3)
+                    observe_request(method, route, status, duration_ms / 1000)
                     span.update_name(f"{method} {route}")
                     span.set_attribute("http.route", route)
                     span.set_attribute("http.request.method", method)

@@ -1,7 +1,7 @@
 # Architecture — diddi-support
 
 > Inside view of this module. Read this before touching code.
-> Last checked against code: 2026-11-24 (commit 48d31ef). Anything not checked is marked "not verified".
+> Last checked against code: 2026-12-12 (ticket 207). Anything not checked is marked "not verified".
 
 ## 1. Purpose
 DiddiSupport is the shared customer-support foundation of DiddiFree. It owns support cases, case messages, attachment references, SOS alert state, support actions (a request to cancel a ride or refund a payment), the audit trail and the outbox of support events.
@@ -16,7 +16,7 @@ It has no end-user API and no WebSocket. The mobile app talks to DiddiComms (`/c
 - Redis 7: only as the target of the outbox (Redis Stream). The API process itself never opens a Redis connection.
 - HTTP client: httpx. JWT: PyJWT (RS256 through JWKS only; no local HS256 mode).
 - Settings: pydantic-settings (`src/diddi_support/core/config.py`).
-- Metrics: prometheus-client, on the outbox worker only (port 9105).
+- Metrics: prometheus-client. Worker: port 9105, no auth, private Docker network only (never published on the host). API: `GET /metrics`, bearer `METRICS_BEARER_TOKEN` (empty = 404), counters by route template (`core/observability/metrics.py`).
 - Tooling: pip + setuptools (no lock file), ruff, pytest + pytest-asyncio.
 
 ## 3. Layout
@@ -118,7 +118,7 @@ An agent must NOT edit these without `critical_approved: yes` in the ticket (see
 - **Handoff is in-memory only.** `update_backoffice_handoff` looks the case up in the in-memory repository and takes no DB session. With a real database it returns 404 `CASE_NOT_FOUND` for persisted cases, and the mode is lost on restart.
 - **Silent in-memory fallback.** If `DATABASE_URL` is empty the API still accepts writes and loses them on restart. `REQUIRE_DEPENDENCIES=true` only makes `/health/ready` return 503.
 - **`/health/ready` does not connect to anything.** It only checks that `DATABASE_URL` and `REDIS_URL` are set.
-- **No `/metrics` on the API.** (Request correlation and OTLP tracing are in place since ticket 181, see section 9b.)
+- **`/metrics` on the API needs `METRICS_BEARER_TOKEN`; empty means the route answers 404.** (Request correlation and OTLP tracing are in place since ticket 181, see section 9b.)
 - **JWKS fetched per request.** Both verifiers create a new `PyJWKClient` on every call, so there is no key cache.
 - **Import-time state.** `settings`, the manifest, context providers and the DiddiFiles client are built once at import. Changing env vars needs a restart; client defaults are frozen at import.
 - **Event names in the manifest that the code does not emit as written.** The repository emits `support.sos.started`, `support.sos.completed`, `support.sos.notification.retry`, `support.action.updated`, `support.case.attachment.referenced` (a `.v1` suffix is added on publish). The manifest lists `support.sos.escalated.v1` and `support.action.failed.v1`, which no code path produces.
@@ -138,6 +138,7 @@ All in `src/diddi_support/core/observability/`. Domain and application never rea
 | P3 logs (root JSON formatter, ids on every line, uvicorn access log off: `--no-access-log` in `Dockerfile`) | `logging.py`, `configure_logging()` in `main.py` and `ops/outbox_worker.py` |
 | P4 outgoing (`X-Request-ID` on every httpx call, tracing on or off; allow-list hook `_propagate_to`) | `tracing.py` `install_request_id_propagation()` |
 | P5 async (ids captured when the outbox row is inserted, put in the Redis envelope, restored around each publish; one execution id per worker run) | `async_context.py`; capture = `before_insert` listener at the end of `infrastructure/persistence/models.py`; envelope in `infrastructure/outbox.py`; row key `_ctx` in `payload` (never published) |
+| P6 logs (OTLP HTTP/protobuf export of the same JSON event, `OTEL_EXPORTER_OTLP_[LOGS_]ENDPOINT`, headers from `OTEL_EXPORTER_OTLP_HEADERS`, empty = off) | `logging.py` `_configure_otlp_logs()` |
 | P6 tracing (OTLP HTTP/protobuf, `OTEL_EXPORTER_OTLP_[TRACES_]ENDPOINT`, empty = off, ParentBased 10 % when `ENVIRONMENT=production`, spans keep only a short attribute list) | `tracing.py` `configure_tracing()` |
 Tests: `tests/test_observability_v1.py`.
 

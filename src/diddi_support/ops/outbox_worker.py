@@ -8,7 +8,7 @@ from redis.asyncio import Redis
 from diddi_support.core.config import settings
 from diddi_support.core.database import session_factory
 from diddi_support.core.observability.async_context import execution_context
-from diddi_support.core.observability.logging import configure_logging
+from diddi_support.core.observability.logging import configure_logging, shutdown_logging
 from diddi_support.core.observability.tracing import configure_tracing, shutdown_tracing
 from diddi_support.infrastructure.outbox import OutboxDispatcher, RedisStreamPublisher
 
@@ -38,6 +38,7 @@ async def main() -> None:
     finally:
         await redis.aclose()
         shutdown_tracing()
+        shutdown_logging()
 
 
 if __name__ == "__main__":
