@@ -166,6 +166,7 @@ class OutboxDispatcher:
         self.publisher = publisher
         self.worker_id = worker_id or f"{socket.gethostname()}:{id(self)}"
         self.metrics = metrics or OutboxMetrics()
+        self._logged_counts: tuple[float | int, ...] | None = None
 
     async def run_once(self) -> int:
         records = await self._claim_batch()
@@ -311,4 +312,12 @@ class OutboxDispatcher:
                 count=len(created),
                 oldest_created_at=created[0] if created else None,
             )
-            logger.info("outbox_metrics", extra=self.metrics.snapshot())
+            self._log_metrics_on_change()
+
+    def _log_metrics_on_change(self) -> None:
+        """The worker polls every second: log only when a count moves (age alone does not)."""
+        snapshot = self.metrics.snapshot()
+        counts = tuple(v for k, v in snapshot.items() if k != "outbox_oldest_age_seconds")
+        if counts != self._logged_counts:
+            self._logged_counts = counts
+            logger.info("outbox_metrics", extra=snapshot)
