@@ -16,7 +16,6 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
 from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
-from diddi_support.core.config import settings
 from diddi_support.core.observability.context import get_request_id
 
 PROPAGATOR = TraceContextTextMapPropagator()  # W3C only, no baggage.
@@ -29,6 +28,11 @@ _ALLOWED_SPAN_ATTRIBUTES = {
     "messaging.attempt",
 }
 _provider: TracerProvider | None = None
+
+
+def service_name() -> str:
+    """Telemetry identity: the registry name (DIDDI Observability v1), not the app name."""
+    return os.getenv("OTEL_SERVICE_NAME", "").strip() or "diddisupport"
 
 
 def extract(carrier):
@@ -143,7 +147,7 @@ def configure_tracing(*, exporter: SpanExporter | None = None) -> TracerProvider
         return None
     provider = TracerProvider(
         shutdown_on_exit=False,
-        resource=Resource.create({"service.name": settings.app_name}),
+        resource=Resource.create({"service.name": service_name()}),
         span_limits=SpanLimits(max_attributes=32, max_events=0, max_links=8),
         sampler=ParentBased(TraceIdRatioBased(sampling_ratio())),
     )
